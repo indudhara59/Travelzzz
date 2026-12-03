@@ -25,7 +25,7 @@ const empty = { type: 'FeatureCollection', features: [] };
 
 const MapView = forwardRef(function MapView({ onUserMove, center }, ref) {
   const box = useRef(null);
-  const st = useRef({ map: null, lib: null, ready: false, hero: null, heroEl: null, heading: null, raf: 0, pins: {}, queue: [] });
+  const st = useRef({ pitch: 58, map: null, lib: null, ready: false, hero: null, heroEl: null, heading: null, raf: 0, pins: {}, queue: [] });
 
   useEffect(() => {
     let cancelled = false;
@@ -41,11 +41,13 @@ const MapView = forwardRef(function MapView({ onUserMove, center }, ref) {
         zoom: center ? 15.5 : 5,
         pitch: center ? 55 : 0,
         maxPitch: 75,
-        attributionControl: { compact: true },
+        attributionControl: false,
       });
       s.map = map;
-      map.addControl(new lib.NavigationControl({ visualizePitch: true }), 'bottom-right');
-      map.addControl(new lib.ScaleControl({ unit: 'metric' }), 'bottom-right');
+      // keep controls and the map credits clear of the bottom sheet / side panel
+      map.addControl(new lib.AttributionControl({ compact: true }), 'top-left');
+      map.addControl(new lib.NavigationControl({ visualizePitch: true }), 'top-right');
+      map.addControl(new lib.ScaleControl({ unit: 'metric' }), 'top-left');
       map.on('dragstart', () => onUserMove && onUserMove());
       map.on('rotate', () => updateCone());
       map.on('load', () => {
@@ -163,7 +165,7 @@ const MapView = forwardRef(function MapView({ onUserMove, center }, ref) {
         s.heading = heading;
         updateCone();
         setData('acc', { type: 'FeatureCollection', features: [circlePolygon(me.lat, me.lon, Math.min(me.acc || 30, 400))] });
-        if (first) map.flyTo({ center: [me.lon, me.lat], zoom: 16.8, pitch: 58, duration: 1800 });
+        if (first) map.flyTo({ center: [me.lon, me.lat], zoom: 16.8, pitch: s.pitch, duration: 1800 });
       });
     },
     setHeading(h) {
@@ -216,12 +218,13 @@ const MapView = forwardRef(function MapView({ onUserMove, center }, ref) {
       (st.current.pins[group] || []).forEach((m, i) => m.getElement().classList.toggle('sel', i === index));
     },
     flyTo(lon, lat, zoom = 16.5) {
-      whenReady(() => st.current.map.flyTo({ center: [lon, lat], zoom, pitch: 55, duration: 1400 }));
+      whenReady(() => st.current.map.flyTo({ center: [lon, lat], zoom, pitch: st.current.pitch, duration: 1400 }));
     },
     easeTo(opts) {
       whenReady(() => st.current.map.easeTo(opts));
     },
     set3D(on) {
+      st.current.pitch = on ? 58 : 0;
       whenReady(() => {
         const { map } = st.current;
         if (map.getLayer('building-3d')) map.setLayoutProperty('building-3d', 'visibility', on ? 'visible' : 'none');

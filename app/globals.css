@@ -48,6 +48,10 @@ h2 { font-size: 19px; margin: 18px 0 8px; }
 .pin.trip { background: var(--gold); color: #2a1a00; }
 .pin.place { width: 26px; height: 26px; font-size: 11px; }
 .pin.sel { background: var(--gold); color: #2a1a00; transform: rotate(-45deg) scale(1.25); }
+.maplibregl-ctrl-top-right { top: calc(var(--sat) + 168px); right: 2px; }
+.maplibregl-ctrl-top-left { top: calc(var(--sat) + 52px); }
+@media (min-width: 900px) { .maplibregl-ctrl-top-left { left: 450px; } }
+@media (min-width: 1400px) { .maplibregl-ctrl-top-left { left: 500px; } }
 .maplibregl-popup-content { border-radius: 12px; padding: 10px 12px; font: 14px Figtree, sans-serif; color: #13201b; }
 
 /* status + floating buttons */

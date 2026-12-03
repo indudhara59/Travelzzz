@@ -140,12 +140,20 @@ export function DeparturesView({ me, dest, active }) {
       setState('loading');
       try {
         const all = await api.nearbyStops(center.lat, center.lon);
-        const seen = new Set();
-        const near = all
+        // one entry per stop name, holding the ids of all its platforms
+        const groups = new Map();
+        all
           .map((s) => ({ ...s, d: dist(center.lat, center.lon, s.lat, s.lon) }))
           .sort((a, b) => a.d - b.d)
-          .filter((s) => (seen.has(s.name) ? false : seen.add(s.name)))
-          .slice(0, 6);
+          .forEach((s) => {
+            const id = s.stopId || s.id;
+            if (!id) return;
+            const g = groups.get(s.name);
+            if (g) {
+              if (g.ids.length < 4) g.ids.push(id);
+            } else groups.set(s.name, { name: s.name, d: s.d, ids: [id] });
+          });
+        const near = [...groups.values()].slice(0, 6);
         setStops(near);
         if (near.length) setStop(near[0]);
         else setState('none');
@@ -160,12 +168,28 @@ export function DeparturesView({ me, dest, active }) {
   useEffect(() => {
     if (!stop || !active) return;
     let alive = true;
+    setDeps([]);
+    setState('loading');
     const load = async () => {
-      setState((s) => (s === 'done' ? s : 'loading'));
       try {
-        const list = await api.departures(stop.stopId || stop.id);
+        const lists = await Promise.allSettled(stop.ids.map((id) => api.departures(id)));
         if (!alive) return;
-        setDeps(list.filter((s) => s.place && (s.place.departure || s.place.scheduledDeparture)));
+        const ok = lists.filter((x) => x.status === 'fulfilled');
+        if (!ok.length) throw lists[0].reason || new Error('No answer');
+        const seen = new Set();
+        const merged = ok
+          .flatMap((x) => x.value)
+          .filter((s) => s.place && (s.place.departure || s.place.scheduledDeparture))
+          .filter((s) => {
+            const k = (s.tripId || '') + '|' + (s.place.scheduledDeparture || '');
+            if (seen.has(k)) return false;
+            seen.add(k);
+            return true;
+          })
+          .sort((a, b) => new Date(a.place.departure || a.place.scheduledDeparture) - new Date(b.place.departure || b.place.scheduledDeparture))
+          .filter((s) => new Date(s.place.departure || s.place.scheduledDeparture) > Date.now() - 60000)
+          .slice(0, 30);
+        setDeps(merged);
         setState('done');
       } catch (e) {
         if (!alive) return;
@@ -189,7 +213,7 @@ export function DeparturesView({ me, dest, active }) {
       {!center && <div className="empty">Turn on live location or plan a trip to see departures.</div>}
       <div className="chips" style={{ marginTop: 10 }}>
         {stops.map((s) => (
-          <button key={s.stopId || s.id || s.name} type="button" className={`chip${stop && stop.name === s.name ? ' on' : ''}`} onClick={() => setStop(s)}>
+          <button key={s.name} type="button" className={`chip${stop && stop.name === s.name ? ' on' : ''}`} onClick={() => setStop(s)}>
             {s.name} · {fmtDist(s.d)}
           </button>
         ))}

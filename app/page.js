@@ -39,6 +39,7 @@ export default function Home() {
   const [follow, setFollow] = useState(true);
   const [threeD, setThreeD] = useState(true);
   const [headUp, setHeadUp] = useState(false);
+  const reqId = useRef({ plan: 0, trip: 0 });
   const g = useRef({ watch: null, prev: null, trail: [], compass: null, gpsHeading: null, walkT: 0, follow: true, headUp: false, placeAt: null, first: true });
 
   // planner
@@ -105,14 +106,16 @@ export default function Home() {
       }
     }
     s.prev = m;
-    const walking = (m.spd != null && m.spd > 0.5) || (moved > 1.5 && moved < 60);
+    // GPS noise of a few metres must not count as walking
+    const noise = Math.max(3, Math.min(m.acc || 10, 30) * 0.5);
+    const walking = (m.spd != null && m.spd > 0.6) || (moved > noise && moved < 60);
     clearTimeout(s.walkT);
     s.walkT = setTimeout(() => mapRef.current && s.prev && mapRef.current.updateMe(s.prev, { walking: false, heading: dirNow() }), 4000);
 
     if (m.acc < 35) {
       const last = s.trail[s.trail.length - 1];
       const step = last ? dist(last[1], last[0], m.lat, m.lon) : Infinity;
-      if (step > 5) {
+      if (step > Math.max(8, m.acc)) {
         if (last) setWalked((w) => w + step);
         s.trail.push([m.lon, m.lat]);
         if (s.trail.length > 4000) s.trail.shift();
@@ -147,7 +150,15 @@ export default function Home() {
     if (g.current.watch != null) return;
     g.current.watch = navigator.geolocation.watchPosition(
       onFix,
-      (e) => setGpsErr(e.code === 1 ? 'Location blocked. Allow it in your browser settings.' : 'Searching for GPS…'),
+      (e) => {
+        if (e.code === 1) {
+          navigator.geolocation.clearWatch(g.current.watch);
+          g.current.watch = null;
+          setTracking(false);
+          save('autoTrack', false);
+          setGpsErr('Location blocked. Allow it for this site in your browser settings, then tap here.');
+        } else setGpsErr('Searching for GPS…');
+      },
       { enableHighAccuracy: true, maximumAge: 0, timeout: 25000 }
     );
     setTracking(true);
@@ -161,13 +172,19 @@ export default function Home() {
   }
 
   function enableCompass() {
+    if (g.current.compassOn) return;
+    g.current.compassOn = true;
     const handler = (e) => {
       let h = null;
       if (e.webkitCompassHeading != null) h = e.webkitCompassHeading;
       else if (e.alpha != null && e.absolute) h = 360 - e.alpha;
       if (h == null) return;
       g.current.compass = h;
-      setHeading(h);
+      const t = Date.now();
+      if (!g.current.headAt || t - g.current.headAt > 500) {
+        g.current.headAt = t;
+        setHeading(h);
+      }
       const map = mapRef.current;
       if (!map) return;
       map.setHeading(h);
@@ -276,7 +293,17 @@ export default function Home() {
       return;
     }
     const t = when ? new Date(when) : new Date();
+    if (Number.isNaN(t.getTime())) {
+      setRes({ error: 'Please pick a valid date and time.' });
+      return;
+    }
     const d = dist(a.lat, a.lon, b.lat, b.lon);
+    if (d < 50) {
+      setRes({ error: 'Start and destination are the same place.' });
+      return;
+    }
+    const my = ++reqId.current.plan;
+    reqId.current.trip++;
     setRes({ a, b, t, d, loading: true });
     setSel(null);
     setTrip(null);
@@ -295,6 +322,7 @@ export default function Home() {
       d < 80000 ? wrap(api.roadRoute('bike', a, b).then((r) => r.route)) : Promise.resolve(null),
       wrap(api.weather(b.lat, b.lon, toDateStr(t)).then((r) => r.weather)),
     ]);
+    if (my !== reqId.current.plan) return;
     const clean = (x) => (x && !x.error ? x : null);
     const r = {
       a, b, t, d, loading: false,
@@ -314,6 +342,9 @@ export default function Home() {
 
   function choose(s) {
     setSel(s);
+    setTrip(null);
+    reqId.current.trip++;
+    if (mapRef.current) mapRef.current.setPins('trip', []);
     drawOption(res, s);
   }
 
@@ -334,19 +365,29 @@ export default function Home() {
     const arrival = arrivalOf(r, sel);
     const [uh, um] = until.split(':').map(Number);
     let endBy = new Date(arrival);
-    endBy.setHours(uh, um, 0, 0);
+    endBy.setHours(Number.isFinite(uh) ? uh : 19, Number.isFinite(um) ? um : 0, 0, 0);
     let note = '';
     if (endBy - arrival < 75 * 60000) {
-      endBy = addMin(arrival, 240);
-      note = `You arrive at ${hm(arrival)}, so this plan gives you about 4 hours instead of stopping at ${until}.`;
+      const latest = new Date(arrival);
+      latest.setHours(23, 0, 0, 0);
+      endBy = new Date(Math.min(addMin(arrival, 240).getTime(), Math.max(latest.getTime(), addMin(arrival, 60).getTime())));
+      note = `You arrive at ${hm(arrival)}, after your "Explore until" time of ${until}, so this plan runs until about ${hm(endBy)}.`;
     }
+    const my = ++reqId.current.trip;
     setTrip({ loading: true });
     openTab('trip');
     try {
-      const [s, f] = await Promise.all([
-        api.places(r.b.lat, r.b.lon, 'sights', 2500).then((x) => x.places).catch(() => []),
-        api.places(r.b.lat, r.b.lon, 'food', 1500).then((x) => x.places).catch(() => []),
-      ]);
+      let s = [];
+      let f = [];
+      let placesErr = '';
+      try {
+        const { places: all } = await api.places(r.b.lat, r.b.lon, 'trip', 2500);
+        f = all.filter((p) => p.group === 'food');
+        s = all.filter((p) => p.group !== 'food');
+      } catch (e) {
+        placesErr = e.message;
+      }
+      if (my !== reqId.current.trip) return;
       const plan = buildDayPlan({ dest: r.b, arrival, endBy, sights: s, food: f });
 
       let ret = null;
@@ -364,7 +405,8 @@ export default function Home() {
         const rt = r[sel.kind];
         ret = { kind: sel.kind, duration: rt.duration, distance: rt.distance };
       }
-      setTrip({ loading: false, r, sel, arrival, plan, ret, retErr, note, found: s.length });
+      if (my !== reqId.current.trip) return;
+      setTrip({ loading: false, r, sel, arrival, plan, ret, retErr, note, found: s.length, placesErr });
 
       let n = 0;
       mapRef.current.setPins(
@@ -538,7 +580,7 @@ export default function Home() {
                       <b>{WEATHER[r.weather.code] || 'Forecast'} in {r.b.name}</b>
                       <div className="small mute">
                         {Math.round(r.weather.min)}° to {Math.round(r.weather.max)}°C
-                        {r.weather.rain != null ? ` · ${r.weather.rain}% chance of rain` : ''} · sunset {r.weather.sunset.slice(11, 16)}
+                        {r.weather.rain != null ? ` · ${r.weather.rain}% chance of rain` : ''} · sunset {(r.weather.sunset || '').slice(11, 16)}
                       </div>
                     </div>
                   </div>
@@ -585,7 +627,7 @@ export default function Home() {
             {!trip && <div className="empty">Plan a route first, then tap <b>Build day plan</b>.</div>}
             {trip && trip.loading && <div className="empty"><span className="spin" /> Finding sights and food, checking the way back…</div>}
             {trip && trip.error && <p className="err">{trip.error}</p>}
-            {trip && trip.plan && <DayPlan trip={trip} onWalk={walkTo} mapRef={mapRef} />}
+            {trip && trip.plan && <DayPlan trip={trip} onWalk={walkTo} mapRef={mapRef} onRetry={makeTrip} />}
           </div>
 
           {/* ---------- NEARBY ---------- */}
@@ -652,8 +694,8 @@ export default function Home() {
   );
 }
 
-function DayPlan({ trip, onWalk, mapRef }) {
-  const { r, sel, arrival, plan, ret, retErr, note, found } = trip;
+function DayPlan({ trip, onWalk, mapRef, onRetry }) {
+  const { r, sel, arrival, plan, ret, retErr, note, found, placesErr } = trip;
   const out = sel.kind === 'transit' ? r.transit.itineraries[sel.i] : null;
   const depart = out ? new Date(out.startTime) : new Date(arrival.getTime() - r[sel.kind].duration * 1000);
   let n = 0;
@@ -673,7 +715,7 @@ function DayPlan({ trip, onWalk, mapRef }) {
           <div>
             <b>{WEATHER[r.weather.code] || 'Forecast'}</b>
             <div className="small mute">
-              {Math.round(r.weather.min)}° to {Math.round(r.weather.max)}°C{r.weather.rain != null ? ` · ${r.weather.rain}% rain` : ''} · sunset {r.weather.sunset.slice(11, 16)}
+              {Math.round(r.weather.min)}° to {Math.round(r.weather.max)}°C{r.weather.rain != null ? ` · ${r.weather.rain}% rain` : ''} · sunset {(r.weather.sunset || '').slice(11, 16)}
             </div>
           </div>
         </div>
@@ -729,7 +771,18 @@ function DayPlan({ trip, onWalk, mapRef }) {
         {plan.steps.length === 0 && (
           <li>
             <time>–</time>
-            <div className="small mute">{found ? 'Not enough time for the sights nearby. Try a later "Explore until".' : 'No mapped sights found near the destination.'}</div>
+            <div className="small mute">
+              {placesErr
+                ? `Couldn't load sights right now (${placesErr}).`
+                : found
+                  ? 'Not enough time for the sights nearby. Try a later "Explore until" or an earlier departure.'
+                  : 'No mapped sights found near the destination.'}
+              {placesErr && (
+                <div style={{ marginTop: 6 }}>
+                  <button type="button" className="btn sm" onClick={onRetry}>Try again</button>
+                </div>
+              )}
+            </div>
           </li>
         )}
         <li>

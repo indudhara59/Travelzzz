@@ -10,17 +10,25 @@ export default function PlaceInput({ id, label, value, onChange, near, allowMe, 
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [searched, setSearched] = useState(false);
   const timer = useRef(null);
   const reqId = useRef(0);
+  const typing = useRef(false);
 
+  // show the chosen place; keep what the user is typing while nothing is chosen
   useEffect(() => {
-    setText(value ? value.name : '');
+    if (value) setText(value.name);
+    else if (!typing.current) setText('');
   }, [value]);
 
   function onInput(e) {
     const q = e.target.value;
+    typing.current = true;
     setText(q);
     setErr('');
+    setSearched(false);
+    // the old choice no longer matches what is typed
+    if (value) onChange(null);
     clearTimeout(timer.current);
     if (q.trim().length < 2) {
       setItems([]);
@@ -34,6 +42,7 @@ export default function PlaceInput({ id, label, value, onChange, near, allowMe, 
         const { results } = await searchPlaces(q.trim(), near);
         if (my !== reqId.current) return;
         setItems(results);
+        setSearched(true);
         setOpen(true);
       } catch (e2) {
         if (my === reqId.current) setErr(e2.message);
@@ -44,9 +53,17 @@ export default function PlaceInput({ id, label, value, onChange, near, allowMe, 
   }
 
   function pick(p) {
+    typing.current = false;
     onChange(p);
     setText(p.name);
     setOpen(false);
+  }
+
+  function onKeyDown(e) {
+    if (e.key === 'Enter' && items.length && !value) {
+      e.preventDefault();
+      pick(items[0]);
+    } else if (e.key === 'Escape') setOpen(false);
   }
 
   return (
@@ -60,6 +77,7 @@ export default function PlaceInput({ id, label, value, onChange, near, allowMe, 
           placeholder={placeholder}
           autoComplete="off"
           onChange={onInput}
+          onKeyDown={onKeyDown}
           onFocus={(e) => {
             e.target.select();
             if (allowMe || items.length) setOpen(true);
@@ -70,6 +88,12 @@ export default function PlaceInput({ id, label, value, onChange, near, allowMe, 
         {busy && <span className="spin piSpin" aria-hidden="true" />}
       </div>
       {err && <div className="small err">{err}</div>}
+      {!err && !busy && searched && !items.length && !value && text.trim().length >= 2 && (
+        <div className="small mute">No places found. Try a city, station or full address.</div>
+      )}
+      {!value && !busy && text.trim().length >= 2 && items.length > 0 && !open && (
+        <div className="small err">Pick one of the suggestions.</div>
+      )}
       {open && (allowMe || items.length > 0) && (
         <div className="sugg" role="listbox">
           {allowMe && (

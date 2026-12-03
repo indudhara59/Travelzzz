@@ -4,13 +4,18 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 // Nearby places from OpenStreetMap via the Overpass API.
+const SIGHTS =
+  'nwr["name"]["tourism"~"^(attraction|museum|gallery|viewpoint|zoo|theme_park|aquarium)$"]{A};' +
+  'nwr["name"]["tourism"="artwork"]["wikidata"]{A};' +
+  'nwr["name"]["historic"~"^(castle|monument|memorial|ruins|fort|palace|city_gate)$"]{A};' +
+  'nwr["name"]["amenity"="place_of_worship"]["wikidata"]{A};' +
+  'nwr["name"]["leisure"~"^(park|garden)$"]["wikidata"]{A};';
+const FOOD = 'nwr["name"]["amenity"~"^(restaurant|fast_food|food_court)$"]{F};';
 const CATS = {
-  sights:
-    'nwr["name"]["tourism"~"^(attraction|museum|gallery|viewpoint|zoo|theme_park|artwork|aquarium)$"]{A};' +
-    'nwr["name"]["historic"~"^(castle|monument|memorial|ruins|fort|palace|city_gate|church)$"]{A};' +
-    'nwr["name"]["amenity"="place_of_worship"]["wikidata"]{A};' +
-    'nwr["name"]["leisure"~"^(park|garden)$"]["wikidata"]{A};',
-  food: 'nwr["name"]["amenity"~"^(restaurant|fast_food|food_court)$"]{A};',
+  // sights plus restaurants in one request, for the day plan
+  trip: SIGHTS + FOOD,
+  sights: SIGHTS,
+  food: FOOD.replace('{F}', '{A}'),
   cafe: 'nwr["name"]["amenity"~"^(cafe|ice_cream)$"]{A};',
   bar: 'nwr["name"]["amenity"~"^(bar|pub|biergarten)$"]{A};',
   toilets: 'nwr["amenity"="toilets"]{A};',
@@ -47,7 +52,9 @@ export async function GET(req) {
   if (!CATS[cat]) return bad('Unknown category');
 
   const around = `(around:${radius},${lat},${lon})`;
-  const query = `[out:json][timeout:25];(${CATS[cat].replaceAll('{A}', around)});out center tags 150;`;
+  const aroundFood = `(around:${Math.min(radius, 800)},${lat},${lon})`;
+  const limit = cat === 'trip' ? 500 : 200;
+  const query = `[out:json][timeout:25];(${CATS[cat].replaceAll('{A}', around).replaceAll('{F}', aroundFood)});out center tags ${limit};`;
 
   let data = null;
   let lastErr = 'No answer';
@@ -100,6 +107,7 @@ export async function GET(req) {
     if (seen.has(key)) continue;
     seen.add(key);
     const famous = Boolean(t.wikidata || t.wikipedia);
+    const group = /^(restaurant|fast_food|food_court)$/.test(t.amenity || '') ? 'food' : 'sight';
     places.push({
       id: `${el.type}/${el.id}`,
       name: name || type.replace(/_/g, ' ') || 'Place',
@@ -110,6 +118,7 @@ export async function GET(req) {
       opening: t.opening_hours || null,
       website: t.website || t['contact:website'] || null,
       famous,
+      group,
       dwell: DWELL[type] || 30,
       fee: t.fee || null,
     });
