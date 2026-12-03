@@ -49,6 +49,7 @@ const MapView = forwardRef(function MapView({ onUserMove, center }, ref) {
       map.on('dragstart', () => onUserMove && onUserMove());
       map.on('rotate', () => updateCone());
       map.on('load', () => {
+        try {
         if (!map.getLayer('building-3d') && map.getSource('openmaptiles')) {
           map.addLayer({
             id: 'building-3d',
@@ -81,15 +82,23 @@ const MapView = forwardRef(function MapView({ onUserMove, center }, ref) {
         });
         map.addLayer({
           id: 'route', type: 'line', source: 'route',
+          filter: ['!=', ['get', 'dashed'], true],
           layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: {
-            'line-color': ['coalesce', ['get', 'color'], '#2f7cf6'],
-            'line-width': 5,
-            'line-dasharray': ['case', ['==', ['get', 'dashed'], true], ['literal', [0.6, 1.8]], ['literal', [1, 0]]],
-          },
+          paint: { 'line-color': ['coalesce', ['get', 'color'], '#2f7cf6'], 'line-width': 5 },
         });
+        map.addLayer({
+          id: 'route-dash', type: 'line', source: 'route',
+          filter: ['==', ['get', 'dashed'], true],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-color': ['coalesce', ['get', 'color'], '#2f7cf6'], 'line-width': 5, 'line-dasharray': [0.6, 1.8] },
+        });
+        } catch (err) {
+          console.error('Map layer setup failed', err);
+        }
         s.ready = true;
-        s.queue.splice(0).forEach((fn) => fn());
+        s.queue.splice(0).forEach((fn) => {
+          try { fn(); } catch (err) { console.error(err); }
+        });
       });
     })();
     return () => {

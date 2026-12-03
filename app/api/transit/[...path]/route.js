@@ -1,6 +1,7 @@
 import { fetchJSON, fail, bad } from '../../../../lib/server';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 // Proxy for the Transitous public transport API (MOTIS 2).
 // Tries the newest endpoint version first and remembers which one works.

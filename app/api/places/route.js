@@ -1,6 +1,7 @@
 import { num, bad, UA } from '../../../lib/server';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 // Nearby places from OpenStreetMap via the Overpass API.
 const CATS = {
@@ -19,7 +20,16 @@ const CATS = {
   hotel: 'nwr["name"]["tourism"~"^(hotel|hostel|guest_house)$"]{A};',
   fuel: 'nwr["amenity"~"^(fuel|charging_station)$"]{A};',
 };
-const ENDPOINTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+// Public Overpass servers, tried in order. Each answer must be real JSON, because broken
+// servers return an HTML error page with status 200.
+const ENDPOINTS = [
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+];
+const cache = new Map(); // query -> { at, data }
+const CACHE_MS = 15 * 60 * 1000;
 
 const DWELL = {
   museum: 90, gallery: 60, zoo: 150, theme_park: 180, aquarium: 90, castle: 75, palace: 75, fort: 60,
@@ -41,20 +51,35 @@ export async function GET(req) {
 
   let data = null;
   let lastErr = 'No answer';
-  for (const ep of ENDPOINTS) {
+  const hit = cache.get(query);
+  if (hit && Date.now() - hit.at < CACHE_MS) data = hit.data;
+  const started = Date.now();
+  for (const ep of data ? [] : ENDPOINTS) {
+    const left = 55000 - (Date.now() - started);
+    if (left < 3000) break;
     try {
       const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), 28000);
+      const t = setTimeout(() => ctrl.abort(), Math.min(22000, left));
       const res = await fetch(ep, {
         method: 'POST',
         body: 'data=' + encodeURIComponent(query),
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': UA },
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': UA, Accept: 'application/json' },
         signal: ctrl.signal,
         cache: 'no-store',
       });
+      const text = await res.text();
       clearTimeout(t);
       if (!res.ok) throw new Error('Upstream ' + res.status);
-      data = await res.json();
+      let json;
+      try {
+        json = JSON.parse(text);
+      } catch (e) {
+        throw new Error('Server busy');
+      }
+      if (!Array.isArray(json.elements)) throw new Error('Unexpected answer');
+      data = json;
+      cache.set(query, { at: Date.now(), data });
+      if (cache.size > 200) cache.delete(cache.keys().next().value);
       break;
     } catch (e) {
       lastErr = e.name === 'AbortError' ? 'The places service took too long' : e.message;
