@@ -2,6 +2,7 @@
 
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import { circlePolygon } from '../lib/geo';
+import { iconSvg } from './Icon';
 
 const STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 
@@ -22,97 +23,14 @@ const HERO_SVG = `<div class="cone"></div><div class="ring"></div><div class="sh
 </g></svg><div class="tag">You</div>`;
 
 const empty = { type: 'FeatureCollection', features: [] };
+const reduceMotion = () => typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-const MapView = forwardRef(function MapView({ onUserMove, center }, ref) {
+const MapView = forwardRef(function MapView({ onUserMove }, ref) {
   const box = useRef(null);
-  const st = useRef({ pitch: 58, map: null, lib: null, ready: false, hero: null, heroEl: null, heading: null, raf: 0, pins: {}, queue: [] });
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      const lib = (await import('maplibre-gl')).default;
-      if (cancelled || !box.current) return;
-      const s = st.current;
-      s.lib = lib;
-      const map = new lib.Map({
-        container: box.current,
-        style: STYLE,
-        center: center || [10.45, 51.16],
-        zoom: center ? 15.5 : 5,
-        pitch: center ? 55 : 0,
-        maxPitch: 75,
-        attributionControl: false,
-      });
-      s.map = map;
-      // keep controls and the map credits clear of the bottom sheet / side panel
-      map.addControl(new lib.AttributionControl({ compact: true }), 'top-left');
-      map.addControl(new lib.NavigationControl({ visualizePitch: true }), 'top-right');
-      map.addControl(new lib.ScaleControl({ unit: 'metric' }), 'top-left');
-      map.on('dragstart', () => onUserMove && onUserMove());
-      map.on('rotate', () => updateCone());
-      map.on('load', () => {
-        try {
-        if (!map.getLayer('building-3d') && map.getSource('openmaptiles')) {
-          map.addLayer({
-            id: 'building-3d',
-            type: 'fill-extrusion',
-            source: 'openmaptiles',
-            'source-layer': 'building',
-            minzoom: 14,
-            paint: {
-              'fill-extrusion-color': '#d8d0c2',
-              'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 10],
-              'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
-              'fill-extrusion-opacity': 0.9,
-            },
-          });
-        }
-        map.addSource('acc', { type: 'geojson', data: empty });
-        map.addLayer({ id: 'acc-fill', type: 'fill', source: 'acc', paint: { 'fill-color': '#2f7cf6', 'fill-opacity': 0.12 } });
-        map.addLayer({ id: 'acc-line', type: 'line', source: 'acc', paint: { 'line-color': '#2f7cf6', 'line-opacity': 0.5, 'line-width': 1.5 } });
-        map.addSource('trail', { type: 'geojson', data: empty });
-        map.addLayer({
-          id: 'trail', type: 'line', source: 'trail',
-          layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: { 'line-color': '#2f7cf6', 'line-width': 4, 'line-opacity': 0.4 },
-        });
-        map.addSource('route', { type: 'geojson', data: empty });
-        map.addLayer({
-          id: 'route-casing', type: 'line', source: 'route',
-          layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: { 'line-color': '#ffffff', 'line-width': 9 },
-        });
-        map.addLayer({
-          id: 'route', type: 'line', source: 'route',
-          filter: ['!=', ['get', 'dashed'], true],
-          layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: { 'line-color': ['coalesce', ['get', 'color'], '#2f7cf6'], 'line-width': 5 },
-        });
-        map.addLayer({
-          id: 'route-dash', type: 'line', source: 'route',
-          filter: ['==', ['get', 'dashed'], true],
-          layout: { 'line-cap': 'round', 'line-join': 'round' },
-          paint: { 'line-color': ['coalesce', ['get', 'color'], '#2f7cf6'], 'line-width': 5, 'line-dasharray': [0.6, 1.8] },
-        });
-        } catch (err) {
-          console.error('Map layer setup failed', err);
-        }
-        s.ready = true;
-        s.queue.splice(0).forEach((fn) => {
-          try { fn(); } catch (err) { console.error(err); }
-        });
-      });
-    })();
-    return () => {
-      cancelled = true;
-      const s = st.current;
-      cancelAnimationFrame(s.raf);
-      if (s.map) s.map.remove();
-      s.map = null;
-      s.ready = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const st = useRef({
+    pitch: 60, map: null, lib: null, ready: false, hero: null, heroEl: null, heading: null, raf: 0,
+    pins: {}, queue: [], spin: false, spinRaf: 0, orbit: null, orbitRaf: 0, userBusy: false,
+  });
 
   function whenReady(fn) {
     const s = st.current;
@@ -135,11 +53,181 @@ const MapView = forwardRef(function MapView({ onUserMove, center }, ref) {
     s.heroEl.querySelector('.cone').style.transform = `rotate(${rel}deg)`;
     s.heroEl.classList.toggle('west', rel > 180);
   }
+  /* slow spin of the globe on the home screen */
+  function spinStep() {
+    const s = st.current;
+    if (!s.spin || !s.map) return;
+    if (!s.map.isMoving() && s.map.getZoom() < 4.5) {
+      const c = s.map.getCenter();
+      s.map.jumpTo({ center: [c.lng + 0.06, c.lat] });
+    }
+    s.spinRaf = requestAnimationFrame(spinStep);
+  }
+  /* cinematic slow orbit around the current view */
+  function stopOrbit() {
+    const s = st.current;
+    s.orbit = null;
+    cancelAnimationFrame(s.orbitRaf);
+  }
+  function orbitStep() {
+    const s = st.current;
+    if (!s.orbit || !s.map) return;
+    if (!s.map.isMoving()) s.map.jumpTo({ bearing: s.map.getBearing() + 0.08 });
+    s.orbitRaf = requestAnimationFrame(orbitStep);
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const lib = (await import('maplibre-gl')).default;
+      if (cancelled || !box.current) return;
+      const s = st.current;
+      s.lib = lib;
+      const map = new lib.Map({
+        container: box.current,
+        style: STYLE,
+        center: [10, 30],
+        zoom: 1.6,
+        pitch: 0,
+        maxPitch: 80,
+        attributionControl: false,
+        canvasContextAttributes: { antialias: true },
+      });
+      s.map = map;
+      map.addControl(new lib.AttributionControl({ compact: true }), 'top-left');
+      map.addControl(new lib.NavigationControl({ visualizePitch: true }), 'top-right');
+
+      map.on('dragstart', () => {
+        s.userBusy = true;
+        stopOrbit();
+        s.spin = false;
+        if (onUserMove) onUserMove();
+      });
+      map.on('touchstart', () => stopOrbit());
+      map.on('wheel', () => stopOrbit());
+      map.on('rotate', () => updateCone());
+
+      map.on('style.load', () => {
+        try {
+          map.setProjection({ type: 'globe' });
+        } catch (e) {
+          /* stay flat if globe is unsupported */
+        }
+        try {
+          map.setSky({
+            'sky-color': '#0b2a45',
+            'horizon-color': '#9ec9f0',
+            'fog-color': '#e8f1fb',
+            'sky-horizon-blend': 0.6,
+            'horizon-fog-blend': 0.7,
+            'fog-ground-blend': 0.4,
+            'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 6, 0.6, 9, 0],
+          });
+        } catch (e) {
+          /* sky not supported */
+        }
+      });
+
+      map.on('load', () => {
+        try {
+          if (!map.getLayer('building-3d') && map.getSource('openmaptiles')) {
+            map.addLayer({
+              id: 'building-3d', type: 'fill-extrusion', source: 'openmaptiles', 'source-layer': 'building', minzoom: 14,
+              paint: {
+                'fill-extrusion-color': '#d8d0c2',
+                'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 10],
+                'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
+                'fill-extrusion-opacity': 0.9,
+              },
+            });
+          }
+          map.addSource('acc', { type: 'geojson', data: empty });
+          map.addLayer({ id: 'acc-fill', type: 'fill', source: 'acc', paint: { 'fill-color': '#2f7cf6', 'fill-opacity': 0.12 } });
+          map.addLayer({ id: 'acc-line', type: 'line', source: 'acc', paint: { 'line-color': '#2f7cf6', 'line-opacity': 0.5, 'line-width': 1.5 } });
+          map.addSource('trail', { type: 'geojson', data: empty });
+          map.addLayer({ id: 'trail', type: 'line', source: 'trail', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#2f7cf6', 'line-width': 4, 'line-opacity': 0.4 } });
+          map.addSource('route', { type: 'geojson', data: empty });
+          map.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 9 } });
+          map.addLayer({
+            id: 'route', type: 'line', source: 'route', filter: ['!=', ['get', 'dashed'], true],
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: { 'line-color': ['coalesce', ['get', 'color'], '#2f7cf6'], 'line-width': 5 },
+          });
+          map.addLayer({
+            id: 'route-dash', type: 'line', source: 'route', filter: ['==', ['get', 'dashed'], true],
+            layout: { 'line-cap': 'round', 'line-join': 'round' },
+            paint: { 'line-color': ['coalesce', ['get', 'color'], '#2f7cf6'], 'line-width': 5, 'line-dasharray': [0.6, 1.8] },
+          });
+        } catch (err) {
+          console.error('Map layer setup failed', err);
+        }
+        s.ready = true;
+        s.queue.splice(0).forEach((fn) => {
+          try {
+            fn();
+          } catch (err) {
+            console.error(err);
+          }
+        });
+      });
+    })();
+    return () => {
+      cancelled = true;
+      const s = st.current;
+      cancelAnimationFrame(s.raf);
+      cancelAnimationFrame(s.spinRaf);
+      cancelAnimationFrame(s.orbitRaf);
+      if (s.map) s.map.remove();
+      s.map = null;
+      s.ready = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function cinematic(lon, lat, { zoom = 15.2, orbit = true, bearing } = {}) {
+    whenReady(() => {
+      const s = st.current;
+      stopOrbit();
+      s.spin = false;
+      cancelAnimationFrame(s.spinRaf);
+      s.userBusy = false;
+      const rm = reduceMotion();
+      s.map.flyTo({
+        center: [lon, lat], zoom, pitch: s.pitch, bearing: bearing != null ? bearing : -25,
+        duration: rm ? 0 : 4200, curve: 1.6, essential: true,
+      });
+      if (orbit && !rm) {
+        s.map.once('moveend', () => {
+          if (s.userBusy) return;
+          s.orbit = { lon, lat };
+          s.orbitRaf = requestAnimationFrame(orbitStep);
+        });
+      }
+    });
+  }
 
   useImperativeHandle(ref, () => ({
     get map() {
       return st.current.map;
     },
+    spin(on) {
+      const s = st.current;
+      const want = on && !reduceMotion();
+      s.spin = want;
+      cancelAnimationFrame(s.spinRaf);
+      if (want) whenReady(() => { s.spinRaf = requestAnimationFrame(spinStep); });
+    },
+    showGlobe() {
+      whenReady(() => {
+        stopOrbit();
+        st.current.map.flyTo({ center: [10, 30], zoom: 1.6, pitch: 0, bearing: 0, duration: 2500, essential: true });
+      });
+    },
+    cinematic,
+    flyTo(lon, lat, zoom = 16.5, orbit = false) {
+      cinematic(lon, lat, { zoom, orbit });
+    },
+    stopOrbit,
     updateMe(me, { walking, heading, first } = {}) {
       whenReady(() => {
         const s = st.current;
@@ -165,7 +253,11 @@ const MapView = forwardRef(function MapView({ onUserMove, center }, ref) {
         s.heading = heading;
         updateCone();
         setData('acc', { type: 'FeatureCollection', features: [circlePolygon(me.lat, me.lon, Math.min(me.acc || 30, 400))] });
-        if (first) map.flyTo({ center: [me.lon, me.lat], zoom: 16.8, pitch: s.pitch, duration: 1800 });
+        if (first) {
+          stopOrbit();
+          s.spin = false;
+          map.flyTo({ center: [me.lon, me.lat], zoom: 16.5, pitch: s.pitch, duration: 2500, essential: true });
+        }
       });
     },
     setHeading(h) {
@@ -178,57 +270,62 @@ const MapView = forwardRef(function MapView({ onUserMove, center }, ref) {
     drawRoute(features) {
       setData('route', { type: 'FeatureCollection', features: features || [] });
     },
-    fit(coords, padding) {
+    fit(coords, padding, maxZoom = 16.5) {
       whenReady(() => {
         const { map, lib } = st.current;
         if (!coords || !coords.length) return;
+        stopOrbit();
         const b = new lib.LngLatBounds(coords[0], coords[0]);
         coords.forEach((c) => b.extend(c));
-        map.fitBounds(b, { padding, maxZoom: 17, duration: 1200 });
+        try {
+          map.fitBounds(b, { padding, maxZoom, pitch: Math.min(st.current.pitch, 50), duration: 1600 });
+        } catch (e) {
+          map.fitBounds(b, { maxZoom, duration: 1600 });
+        }
       });
     },
+    // pins: [{ lat, lon, label, icon, color, cls, title, onClick }]
     setPins(group, pins) {
       whenReady(() => {
         const s = st.current;
         (s.pins[group] || []).forEach((m) => m.remove());
-        s.pins[group] = (pins || []).map((p) => {
+        s.pins[group] = (pins || []).map((p, i) => {
           const el = document.createElement('div');
           el.className = `pin ${p.cls || ''}`;
-          const span = document.createElement('span');
-          span.textContent = p.label || '';
-          el.appendChild(span);
-          if (p.onClick) el.addEventListener('click', (e) => { e.stopPropagation(); p.onClick(); });
-          const m = new s.lib.Marker({ element: el, anchor: 'bottom' }).setLngLat([p.lon, p.lat]);
-          if (p.popup) {
-            const div = document.createElement('div');
+          el.style.setProperty('--c', p.color || '#165a45');
+          el.style.animationDelay = `${Math.min(i, 30) * 25}ms`;
+          el.setAttribute('role', 'button');
+          if (p.title) el.setAttribute('aria-label', p.title);
+          const inner = document.createElement('span');
+          if (p.icon) inner.innerHTML = iconSvg(p.icon, 14);
+          else {
             const b = document.createElement('b');
-            b.textContent = p.popup.title || '';
-            div.appendChild(b);
-            if (p.popup.text) {
-              div.appendChild(document.createElement('br'));
-              div.appendChild(document.createTextNode(p.popup.text));
-            }
-            m.setPopup(new s.lib.Popup({ offset: 28 }).setDOMContent(div));
+            b.textContent = p.label || '';
+            inner.appendChild(b);
           }
-          return m.addTo(s.map);
+          el.appendChild(inner);
+          if (p.title) {
+            const tip = document.createElement('em');
+            tip.textContent = p.title;
+            el.appendChild(tip);
+          }
+          if (p.onClick) el.addEventListener('click', (e) => { e.stopPropagation(); p.onClick(); });
+          return new s.lib.Marker({ element: el, anchor: 'bottom' }).setLngLat([p.lon, p.lat]).addTo(s.map);
         });
       });
     },
     highlightPin(group, index) {
       (st.current.pins[group] || []).forEach((m, i) => m.getElement().classList.toggle('sel', i === index));
     },
-    flyTo(lon, lat, zoom = 16.5) {
-      whenReady(() => st.current.map.flyTo({ center: [lon, lat], zoom, pitch: st.current.pitch, duration: 1400 }));
-    },
     easeTo(opts) {
       whenReady(() => st.current.map.easeTo(opts));
     },
     set3D(on) {
-      st.current.pitch = on ? 58 : 0;
+      st.current.pitch = on ? 60 : 0;
       whenReady(() => {
         const { map } = st.current;
         if (map.getLayer('building-3d')) map.setLayoutProperty('building-3d', 'visibility', on ? 'visible' : 'none');
-        map.easeTo({ pitch: on ? 58 : 0, duration: 600 });
+        map.easeTo({ pitch: on ? 60 : 0, duration: 600 });
       });
     },
     bearing() {
@@ -239,7 +336,7 @@ const MapView = forwardRef(function MapView({ onUserMove, center }, ref) {
     },
   }));
 
-  return <div ref={box} className="map" aria-label="Map" />;
+  return <div ref={box} className="map" aria-label="3D map" />;
 });
 
 export default MapView;

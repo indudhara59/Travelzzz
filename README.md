@@ -1,19 +1,40 @@
-# Travelzzz – live trip planner
+# Travelzzz – discover, plan and go
 
-Plan a trip from anywhere to anywhere and follow yourself live on a 3D map.
+A travel app on a 3D globe. Search any city or town and see what's there: Christmas markets, events, sights with photos, museums, parks, restaurants, cafés, nightlife, theatres, family fun, shopping and hotels. Then plan the trip with live trains and buses, and follow yourself on the map.
 
 ## Features
 
-- **Any start, any destination.** Search for cities, stations, addresses or places, or use your live GPS position.
-- **Public transport, live.** Connections with line names (RE 11, S1, bus 354…), train numbers, platforms, delays, cancellations, duration, changes and every stop on the way. Tap a connection to see it on the map.
-- **By road.** Driving, cycling and walking routes with time and distance.
-- **Weather** at the destination for your travel date: high and low, chance of rain, sunset.
-- **Day plan.** Built from the arrival time of the route you pick. It adds real sights near the destination in a walkable order, fits in lunch or dinner, and finds the connection home.
-- **Nearby.** Sights, food, cafés, bars, toilets, ATMs, pharmacies, supermarkets, hotels and fuel or charging, around you or around the destination, with walking routes.
-- **Departures.** Live departure board for the stops closest to you.
-- **Live location.** A walking character follows your GPS position. It faces your direction, its legs move while you walk, and your path is drawn on the map. Shows latitude and longitude, accuracy, speed, heading, altitude, address and timestamp.
-- **3D map** with buildings, tilt and rotate, follow mode and a compass mode.
-- **Responsive.** Bottom sheet on phones, side panel on laptops and desktops. Can be installed to the iPhone home screen.
+**Explore**
+- Animated 3D globe on the home screen. Picking a destination flies the camera down to it and circles it slowly, with 3D buildings.
+- Search for any city, town, address or place, or use "Explore near me".
+- **Destination guide:** a Wikipedia photo and summary, a 7-day weather forecast, and categories:
+  - **Christmas markets** (in season): dates, opening hours and website from OpenStreetMap
+  - **Events**: concerts, sports, theatre and more, with dates, venues and ticket links (needs a free Ticketmaster key, see below)
+  - **Sights** with photos and short descriptions (Wikipedia and OpenStreetMap)
+  - Museums & galleries, parks & nature, restaurants, cafés & sweets, bars & nightlife, theatre/music/cinema, family & fun, shopping, hotels & hostels
+- Every result appears on the map. Tap one for details: photo, description, opening hours, address, phone, website, distance, **Get there**, Save, and open in Google or Apple Maps.
+- Filter and sort lists (best, nearest, A–Z, by date).
+- Light snowfall over the map during the Christmas season (turned off if the device prefers reduced motion).
+
+**Get there**
+- Public transport with lines, train numbers, platforms, delays and cancellations (Transitous), plus car, bike and walking routes.
+- **Day plan:** built from your arrival time. It puts real sights in a walkable order, adds lunch and dinner, a Christmas market in the evening when in season, and a live connection home.
+
+**Saved:** keep destinations, sights, markets and events on your device.
+
+**Me:** live location with a walking character on the 3D map, timestamp, accuracy, speed, heading, distance walked today, and live departures from the nearest stops.
+
+Works on phones (bottom sheet) and laptops (side panel). It can be added to the iPhone home screen.
+
+## Turn on live events (optional, free)
+
+1. Create a free account at https://developer.ticketmaster.com and copy your **Consumer Key**.
+2. In Vercel, go to your project, then **Settings → Environment Variables**, and add:
+   - Name: `TICKETMASTER_API_KEY`
+   - Value: your key
+3. Redeploy (**Deployments → … → Redeploy**).
+
+Without a key the Events tab still links to theatres and venues and to a web search.
 
 ## Run locally
 
@@ -22,46 +43,21 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:3000. Browsers allow GPS on localhost. On a phone you need https, so use the deployed version.
-
 ## Deploy on Vercel
 
-1. Go to vercel.com, then Add New, then Project, and import this repository.
-2. The framework is detected as Next.js. No settings or environment variables are needed.
-3. Click Deploy, then open the https URL on your phone.
+Import the repository on vercel.com. It's detected as Next.js, so no settings are needed. The Ticketmaster key is optional.
 
-### Add to the iPhone home screen
-Open the URL in Safari, then tap Share and **Add to Home Screen**. Allow location, and motion for the compass, when asked.
-
-## Data sources (all free, no API keys)
+## Data sources (free)
 
 | What | Service |
 | --- | --- |
-| Map tiles and 3D buildings | OpenFreeMap (© OpenStreetMap contributors) |
-| Place search | Photon (komoot), OpenStreetMap data |
-| Public transport | Transitous (MOTIS), see https://transitous.org/sources/ |
-| Car, bike and walking routes | OSRM servers of FOSSGIS (routing.openstreetmap.de) |
-| Sights, food and other places | OpenStreetMap via the Overpass API |
+| Map, globe and 3D buildings | MapLibre GL + OpenFreeMap (© OpenStreetMap contributors) |
+| Search | Photon (komoot), OpenStreetMap data |
+| City guide and sight photos | Wikipedia / Wikimedia Commons |
+| Christmas markets and places | OpenStreetMap via Overpass |
+| Events | Ticketmaster Discovery API (optional key) |
+| Public transport | Transitous, see https://transitous.org/sources/ |
+| Car, bike and walking routes | OSRM servers of FOSSGIS |
 | Weather | Open-Meteo |
 
-All requests go through the app's own `/api/*` routes, which keep these services' usage polite and avoid browser CORS problems.
-
-These are community services with fair-use limits, so the app is meant for personal use. Always confirm tickets and the last connection with the transport operator.
-
-## Project structure
-
-```
-app/
-  page.js            main screen (map, planner, tabs)
-  layout.js          metadata, PWA settings
-  globals.css        all styles
-  api/
-    geocode/         place search
-    reverse/         coordinates to address
-    transit/[...]    public transport (plan, departures, stops)
-    route/           car / bike / foot routing
-    places/          nearby places
-    weather/         forecast
-components/          MapView, PlaceInput, Results, Views
-lib/                 helpers, API client, day-plan builder
-```
+These are community and free-tier services with fair-use limits, so the app is intended for personal use. Christmas market dates and opening hours are entered by OpenStreetMap volunteers and can be out of date. Always check official websites and the transport operator.

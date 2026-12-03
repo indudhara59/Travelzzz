@@ -32,6 +32,9 @@ export async function GET(req) {
         label: [name, ...area].join(', '),
         detail: area.join(', '),
         kind: (p.osm_value || p.type || '').replace(/_/g, ' '),
+        type: p.type || null,
+        cc: p.countrycode || null,
+        extent: p.extent || null,
         lat: plat,
         lon: plon,
       };

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { searchPlaces } from '../lib/api';
 
 // Text box with place suggestions. value: {name, lat, lon, isMe?} | null
-export default function PlaceInput({ id, label, value, onChange, near, allowMe, placeholder }) {
+export default function PlaceInput({ id, label, value, onChange, near, allowMe, placeholder, big }) {
   const [text, setText] = useState(value ? value.name : '');
   const [items, setItems] = useState([]);
   const [open, setOpen] = useState(false);
@@ -67,7 +67,7 @@ export default function PlaceInput({ id, label, value, onChange, near, allowMe, 
   }
 
   return (
-    <div className="pi">
+    <div className={`pi${big ? ' big' : ''}`}>
       <label className="f" htmlFor={id}>{label}</label>
       <div className="piRow">
         <input
